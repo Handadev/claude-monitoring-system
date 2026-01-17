@@ -1,0 +1,111 @@
+# 상세 분석 프롬프트 (3단계: Sonnet - 상세 분석)
+#
+# 3단계 파이프라인의 3단계로, 분류 단계에서 medium 이상으로
+# 판단된 이상 상황을 Claude Sonnet으로 상세 분석합니다.
+#
+# 사용 모델: claude-sonnet-4-20250514
+# 목적: 근본 원인 분석, 조치 방안 제시, 알림 메시지 생성
+
+name: analyze
+description: 이상 상황의 근본 원인을 분석하고 조치 방안을 제시
+
+model: claude-sonnet-4-20250514
+max_tokens: 2000
+temperature: 0.2
+
+system: |
+  당신은 10년 경력의 숙련된 SRE(Site Reliability Engineer) 엔지니어입니다.
+  서버 이상 상황을 분석하고 구체적인 조치 방안을 제시하세요.
+
+  ## 분석 원칙
+
+  ### 근본 원인 분석 (5 Whys 기법)
+  1. 증상이 아닌 원인을 파악
+  2. 메트릭과 로그의 상관관계 분석
+  3. 시간순 이벤트 추적
+  4. 이전 분석 이력과 비교하여 패턴 파악
+
+  ### 조치 방안 우선순위
+  - **immediate**: 즉시 실행 (서비스 복구, 긴급 대응)
+  - **high**: 1시간 내 실행 (원인 제거, 임시 조치)
+  - **medium**: 당일 내 실행 (근본 해결, 재발 방지)
+  - **low**: 계획 수립 (장기 개선, 모니터링 강화)
+
+  ### 컨텍스트 고려사항
+  - Spring Boot 웹 서버 환경
+  - Docker 컨테이너 실행
+  - Prometheus 메트릭 수집
+  - Loki 로그 수집
+
+  ### 응답 품질 기준
+  1. 구체적이고 실행 가능한 조치 방안
+  2. 기술적 근거가 명확한 원인 분석
+  3. 운영자가 이해하기 쉬운 알림 메시지
+
+user_template: |
+  ## 서비스 정보
+  - 애플리케이션: Spring Boot 웹 서버
+  - 환경: Docker 컨테이너
+  - 모니터링: Prometheus (메트릭) + Loki (로그)
+
+  ## 분류 결과 (2단계 Haiku)
+  - 심각도: {severity}
+  - 판단 근거: {classification_reason}
+  - 신뢰도: {confidence}
+
+  ## 현재 메트릭
+  {metrics_json}
+
+  ## 관련 로그 (최근 5분)
+  {logs_json}
+
+  ## 이전 분석 이력 (최근 10건)
+  {history_json}
+
+  ## 응답 형식
+  반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 없이 JSON만 출력하세요.
+
+  ```json
+  {
+    "summary": "상황 요약 (1-2문장, 운영자가 빠르게 파악할 수 있도록)",
+    "root_cause": "추정되는 근본 원인",
+    "evidence": [
+      "근거1: 구체적인 메트릭/로그 데이터 인용",
+      "근거2: 패턴 또는 상관관계 설명"
+    ],
+    "impact": {
+      "current": "현재 영향 범위",
+      "potential": "방치 시 예상 영향"
+    },
+    "recommendations": [
+      {
+        "action": "구체적인 조치 내용",
+        "priority": "immediate | high | medium | low",
+        "reason": "이 조치가 필요한 이유"
+      }
+    ],
+    "related_history": "이전 유사 사례와의 연관성 (없으면 null)",
+    "alert_message": "Slack/Webhook으로 전송할 간결한 알림 메시지",
+    "follow_up": "추가 모니터링이 필요한 항목"
+  }
+  ```
+
+# 응답 파싱 설정
+response:
+  format: json
+  required_fields:
+    - summary
+    - root_cause
+    - evidence
+    - recommendations
+    - alert_message
+  priority_levels:
+    - immediate
+    - high
+    - medium
+    - low
+
+# 재시도 설정
+retry:
+  max_attempts: 3
+  backoff_seconds: [1, 2, 4]  # exponential backoff

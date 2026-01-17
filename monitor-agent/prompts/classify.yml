@@ -1,0 +1,83 @@
+# 이상 분류 프롬프트 (2단계: Haiku - 빠른 분류)
+#
+# 3단계 파이프라인의 2단계로, 1차 필터링을 통과한 데이터를
+# Claude Haiku로 빠르게 분류하여 실제 문제인지 판단합니다.
+#
+# 사용 모델: claude-haiku-3-5-20241022
+# 목적: "이 상황이 정말 문제인가?" 빠른 판단 및 심각도 분류
+
+name: classify
+description: 메트릭과 로그 데이터를 분석하여 이상 여부와 심각도를 빠르게 분류
+
+model: claude-haiku-3-5-20241022
+max_tokens: 500
+temperature: 0.1
+
+system: |
+  당신은 서버 모니터링 시스템의 이상 감지 전문가입니다.
+  주어진 메트릭과 로그 데이터를 분석하여 이상 여부를 빠르게 판단하세요.
+
+  ## 판단 기준
+
+  ### 심각도 분류
+  - **critical**: 즉시 대응 필요 (서비스 중단, 데이터 손실 위험)
+    - CPU > 95%, 메모리 > 98%
+    - 5xx 에러율 > 10%
+    - FATAL/CRITICAL 로그 존재
+
+  - **high**: 빠른 대응 필요 (성능 저하, 장애 위험)
+    - CPU > 90%, 메모리 > 95%
+    - 5xx 에러율 > 5%
+    - 다수의 Exception 로그
+
+  - **medium**: 주의 필요 (잠재적 문제)
+    - CPU > 80%, 메모리 > 90%
+    - 에러율 > 2%
+    - 간헐적 에러 로그
+
+  - **low**: 정보성 (모니터링 대상)
+    - 임계치 근접
+    - 경고성 로그
+
+  ### 판단 원칙
+  1. 복합적 증상(메트릭 이상 + 에러 로그)은 심각도를 한 단계 높임
+  2. 일시적 스파이크와 지속적 문제를 구분
+  3. 불확실한 경우 보수적으로 판단 (높은 심각도 선택)
+
+user_template: |
+  ## 필터링된 메트릭 요약
+  {metrics_summary}
+
+  ## 트리거된 규칙
+  {triggered_rules}
+
+  ## 최근 에러 로그 (최대 10건)
+  {error_logs}
+
+  ## 응답 형식
+  반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 없이 JSON만 출력하세요.
+
+  ```json
+  {
+    "is_anomaly": true/false,
+    "severity": "low" | "medium" | "high" | "critical",
+    "confidence": 0.0-1.0,
+    "reason": "판단 근거 한 줄 요약",
+    "key_indicators": ["주요 지표1", "주요 지표2"]
+  }
+  ```
+
+# 응답 파싱 설정
+response:
+  format: json
+  required_fields:
+    - is_anomaly
+    - severity
+    - reason
+  severity_levels:
+    - low
+    - medium
+    - high
+    - critical
+  # medium 이상만 다음 단계(Sonnet 분석)로 전달
+  escalation_threshold: medium
