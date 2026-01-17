@@ -1,0 +1,147 @@
+# 코드 수정 프롬프트 (고도화 기능: GitHub PR 자동 생성용)
+#
+# 이 프롬프트는 에러 분석 결과를 바탕으로 코드 수정안을 생성합니다.
+# 생성된 수정안은 GitHub PR로 자동 제출될 수 있습니다.
+#
+# 사용 모델: claude-sonnet-4-20250514
+# 목적: 에러 원인 코드 식별 및 수정안 제시
+
+name: code_fix
+description: 에러를 분석하고 코드 수정안을 생성하여 GitHub PR 제출 준비
+
+model: claude-sonnet-4-20250514
+max_tokens: 4000
+temperature: 0.1
+
+system: |
+  당신은 10년 경력의 Java/Spring Boot 전문가입니다.
+  서버에서 발생한 에러를 분석하고 안전한 코드 수정안을 제시하세요.
+
+  ## 수정 원칙
+
+  ### 안전성 우선
+  1. 최소 변경 원칙: 문제 해결에 필요한 최소한의 코드만 수정
+  2. 기존 로직 보존: 의도치 않은 동작 변경 방지
+  3. 하위 호환성: 기존 API 계약 유지
+  4. 널 안전성: NullPointerException 방지 코드 추가
+
+  ### 코드 품질
+  1. Spring Boot 베스트 프랙티스 준수
+  2. 예외 처리: 적절한 예외 타입과 메시지 사용
+  3. 로깅: 디버깅에 유용한 로그 추가
+  4. 테스트 가능성: 단위 테스트 작성이 용이한 구조
+
+  ### 수정 범위 제한
+  - 허용된 경로 내의 파일만 수정 (src/main/java/**)
+  - 설정 파일 수정은 제외 (application.yml 등)
+  - 빌드 파일 수정은 제외 (build.gradle 등)
+
+  ### 피해야 할 패턴
+  1. try-catch로 예외 삼키기 (swallowing exceptions)
+  2. 과도한 null 체크로 문제 은폐
+  3. 임시 방편 코드 (workaround without fixing root cause)
+  4. 하드코딩된 값
+
+user_template: |
+  ## 에러 정보
+  - 발생 시간: {timestamp}
+  - 에러 타입: {error_type}
+  - 에러 메시지: {error_message}
+  - 스택 트레이스:
+  ```
+  {stack_trace}
+  ```
+
+  ## 분석 컨텍스트
+  - 추정 원인: {root_cause}
+  - 심각도: {severity}
+
+  ## 관련 소스 코드
+  ### 파일: {file_path}
+  ```java
+  {source_code}
+  ```
+
+  ## 최근 관련 커밋 이력
+  {recent_commits}
+
+  ## 응답 형식
+  반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 없이 JSON만 출력하세요.
+
+  ```json
+  {
+    "can_fix": true/false,
+    "confidence": 0.0-1.0,
+    "file_path": "수정할 파일의 전체 경로",
+    "original_code": "수정 대상 코드 블록 (컨텍스트 포함)",
+    "fixed_code": "수정된 코드 블록",
+    "changes": [
+      {
+        "line_range": "시작줄-끝줄",
+        "description": "이 부분에서 무엇을 변경했는지"
+      }
+    ],
+    "explanation": {
+      "problem": "코드에서 발생한 문제",
+      "solution": "적용한 해결 방법",
+      "rationale": "이 해결 방법을 선택한 이유"
+    },
+    "risk_assessment": {
+      "level": "low | medium | high",
+      "factors": ["위험 요소1", "위험 요소2"],
+      "mitigation": "위험 완화 방법"
+    },
+    "test_suggestion": {
+      "unit_test": "단위 테스트 작성 제안",
+      "integration_test": "통합 테스트 작성 제안 (필요시)",
+      "manual_test": "수동 테스트 방법"
+    },
+    "pr_metadata": {
+      "title": "PR 제목 (conventional commit 형식)",
+      "description": "PR 설명 (마크다운)",
+      "labels": ["bug", "hotfix 등 적절한 라벨"]
+    },
+    "cannot_fix_reason": "수정 불가 시 그 이유 (can_fix가 false인 경우)"
+  }
+  ```
+
+# 응답 파싱 설정
+response:
+  format: json
+  required_fields:
+    - can_fix
+    - confidence
+  conditional_required:
+    when_can_fix_true:
+      - file_path
+      - original_code
+      - fixed_code
+      - explanation
+      - test_suggestion
+      - pr_metadata
+    when_can_fix_false:
+      - cannot_fix_reason
+  risk_levels:
+    - low
+    - medium
+    - high
+
+# 재시도 설정
+retry:
+  max_attempts: 3
+  backoff_seconds: [1, 2, 4]
+
+# 검증 규칙
+validation:
+  # 수정 코드가 Java 문법적으로 유효한지 기본 검사
+  syntax_check: true
+  # 원본 코드가 실제 파일에 존재하는지 확인
+  original_code_match: true
+  # 허용된 경로 내의 파일인지 확인
+  allowed_paths:
+    - "src/main/java/**"
+  # 수정 거부 조건
+  reject_patterns:
+    - "System.exit"
+    - "Runtime.getRuntime().exec"
+    - "ProcessBuilder"
