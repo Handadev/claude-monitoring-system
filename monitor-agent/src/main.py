@@ -12,12 +12,20 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, Optional
 
 import yaml
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, BackgroundTasks
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+# 내부 모듈 임포트
+from collectors import PrometheusCollector, LokiCollector
+from analyzers import ClaudeAnalyzer, ClassificationResult, AnalysisResult
+from filters import RuleBasedFilter
+from storage import HistoryStorage
+from notifiers import SlackNotifier, WebhookNotifier
 
 # 로깅 설정
 logging.basicConfig(
@@ -25,6 +33,43 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+# ================== Alertmanager 페이로드 모델 ==================
+
+class AlertmanagerAlert(BaseModel):
+    """Alertmanager 개별 알림"""
+    status: str  # "firing" | "resolved"
+    labels: dict[str, str]
+    annotations: dict[str, str]
+    startsAt: datetime
+    endsAt: datetime
+    generatorURL: str = ""
+    fingerprint: Optional[str] = None
+
+
+class AlertmanagerPayload(BaseModel):
+    """Alertmanager Webhook 페이로드"""
+    receiver: str
+    status: Literal["firing", "resolved"]
+    alerts: list[AlertmanagerAlert]
+    groupLabels: dict[str, str] = Field(default_factory=dict)
+    commonLabels: dict[str, str] = Field(default_factory=dict)
+    commonAnnotations: dict[str, str] = Field(default_factory=dict)
+    externalURL: str = ""
+    version: str = "4"
+    groupKey: str = ""
+
+
+class AlertProcessingResult(BaseModel):
+    """알림 처리 결과"""
+    alert_fingerprint: str
+    status: str
+    severity: str
+    analyzed: bool
+    classification: Optional[dict] = None
+    analysis: Optional[dict] = None
+    notifications_sent: dict[str, bool] = Field(default_factory=dict)
 
 
 def load_config() -> dict[str, Any]:
@@ -44,6 +89,15 @@ def load_config() -> dict[str, Any]:
 # 전역 설정 및 스케줄러
 config: dict[str, Any] = {}
 scheduler = AsyncIOScheduler()
+
+# 전역 모듈 인스턴스 (lifespan에서 초기화)
+prometheus_collector: Optional[PrometheusCollector] = None
+loki_collector: Optional[LokiCollector] = None
+rule_filter: Optional[RuleBasedFilter] = None
+claude_analyzer: Optional[ClaudeAnalyzer] = None
+history_storage: Optional[HistoryStorage] = None
+slack_notifier: Optional[SlackNotifier] = None
+webhook_notifier: Optional[WebhookNotifier] = None
 
 
 async def monitoring_job():
@@ -66,14 +120,53 @@ async def monitoring_job():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """애플리케이션 라이프사이클 관리"""
-    global config
+    global config, prometheus_collector, loki_collector, rule_filter
+    global claude_analyzer, history_storage, slack_notifier, webhook_notifier
 
     # 시작 시
     logger.info("Monitor Agent starting...")
     config = load_config()
 
+    # 모듈 초기화
+    collection_config = config.get("collection", {})
+    notification_config = config.get("notification", {})
+    claude_config = config.get("claude", {})
+
+    # Collectors
+    prometheus_collector = PrometheusCollector(
+        base_url=collection_config.get("prometheus_url", "http://prometheus:9090")
+    )
+    loki_collector = LokiCollector(
+        base_url=collection_config.get("loki_url", "http://loki:3100")
+    )
+
+    # Filter
+    rule_filter = RuleBasedFilter()
+
+    # Analyzer
+    claude_analyzer = ClaudeAnalyzer(
+        prompts_dir="/app/prompts",
+        config=claude_config,
+    )
+
+    # Storage
+    history_storage = HistoryStorage(db_path="/app/data/history.db")
+    await history_storage.initialize()
+
+    # Notifiers
+    slack_notifier = SlackNotifier(
+        webhook_url=notification_config.get("slack_webhook_url"),
+        cooldown_minutes=notification_config.get("cooldown_minutes", 30),
+    )
+    webhook_notifier = WebhookNotifier(
+        webhook_url=notification_config.get("custom_webhook_url"),
+        cooldown_minutes=notification_config.get("cooldown_minutes", 30),
+    )
+
+    logger.info("All modules initialized successfully")
+
     # 스케줄러 시작
-    interval = config.get("collection", {}).get("interval_seconds", 60)
+    interval = collection_config.get("interval_seconds", 60)
     scheduler.add_job(monitoring_job, "interval", seconds=interval, id="monitoring")
     scheduler.start()
     logger.info(f"Scheduler started with {interval}s interval")
@@ -83,6 +176,17 @@ async def lifespan(app: FastAPI):
     # 종료 시
     logger.info("Monitor Agent shutting down...")
     scheduler.shutdown(wait=False)
+
+    # 리소스 정리
+    if claude_analyzer:
+        await claude_analyzer.close()
+    if slack_notifier:
+        await slack_notifier.close()
+    if webhook_notifier:
+        await webhook_notifier.close()
+    # HistoryStorage는 각 쿼리마다 연결을 열고 닫으므로 별도 close 불필요
+
+    logger.info("All resources cleaned up")
 
 
 app = FastAPI(
@@ -120,25 +224,193 @@ async def get_status():
     }
 
 
-@app.post("/webhook/alertmanager")
-async def alertmanager_webhook(request: Request):
-    """Alertmanager 알림 수신 엔드포인트"""
+async def process_alert(alert: AlertmanagerAlert) -> AlertProcessingResult:
+    """개별 알림 처리 (Claude 분석 및 알림 전송)
+
+    Args:
+        alert: Alertmanager 알림
+
+    Returns:
+        AlertProcessingResult: 처리 결과
+    """
+    fingerprint = alert.fingerprint or f"{alert.labels.get('alertname', 'unknown')}"
+    severity = alert.labels.get("severity", "medium")
+
+    logger.info(f"Processing alert: {fingerprint} (severity: {severity})")
+
+    result = AlertProcessingResult(
+        alert_fingerprint=fingerprint,
+        status=alert.status,
+        severity=severity,
+        analyzed=False,
+        notifications_sent={},
+    )
+
+    # resolved 상태면 분석 스킵
+    if alert.status == "resolved":
+        logger.info(f"Alert {fingerprint} resolved, skipping analysis")
+        return result
+
     try:
-        payload = await request.json()
-        logger.info(f"Received alertmanager webhook: {payload}")
+        # 1. 메트릭/로그 수집 (최근 5분)
+        metrics_data = {}
+        logs_data = []
 
-        # TODO: Wave 7에서 구현
-        # 1. 알림 파싱
-        # 2. Claude 분석 트리거
-        # 3. 알림 전송
+        if prometheus_collector:
+            metrics_data = await prometheus_collector.collect_all_metrics()
 
-        return {"status": "received", "alerts_count": len(payload.get("alerts", []))}
+        if loki_collector:
+            logs_response = await loki_collector.collect_all_logs(job="spring-app", minutes=5)
+            # error_logs와 warn_logs 병합
+            logs_data = logs_response.get("error_logs", []) + logs_response.get("warn_logs", [])
+
+        # 2. 분류 (Haiku)
+        classification = None
+        if claude_analyzer:
+            triggered_rules = [
+                f"{alert.labels.get('alertname', 'unknown')}: {alert.annotations.get('summary', '')}"
+            ]
+
+            classification = await claude_analyzer.classify(
+                metrics_summary=metrics_data,
+                triggered_rules=triggered_rules,
+                error_logs=logs_data,
+            )
+
+            result.classification = classification.to_dict()
+            logger.info(
+                f"Classification result: is_anomaly={classification.is_anomaly}, "
+                f"severity={classification.severity}"
+            )
+
+            # 3. 상세 분석 (Sonnet) - medium 이상만
+            if classification.should_escalate():
+                # 이전 이력 조회
+                history = []
+                if history_storage:
+                    history = await history_storage.get_recent_history(limit=10)
+
+                analysis = await claude_analyzer.analyze(
+                    classification=classification,
+                    metrics=metrics_data,
+                    logs=logs_data,
+                    history=history,
+                )
+
+                result.analysis = analysis.to_dict()
+                result.analyzed = True
+
+                # 4. 이력 저장
+                if history_storage:
+                    await history_storage.save_analysis(
+                        severity=classification.severity,
+                        summary=analysis.summary,
+                        root_cause=analysis.root_cause,
+                        evidence=analysis.evidence,
+                        recommendations=analysis.recommendations,
+                        alert_message=analysis.alert_message,
+                        metrics_snapshot=metrics_data,
+                        logs_snapshot=logs_data[:10],
+                    )
+
+                # 5. 알림 전송
+                # Slack 알림
+                if slack_notifier:
+                    slack_result = await slack_notifier.send(
+                        severity=classification.severity,
+                        summary=analysis.summary,
+                        root_cause=analysis.root_cause,
+                        recommendations=analysis.recommendations,
+                        alert_message=analysis.alert_message,
+                    )
+                    result.notifications_sent["slack"] = slack_result.success
+                    if not slack_result.success and not slack_result.skipped:
+                        logger.warning(f"Slack notification failed: {slack_result.message}")
+
+                # Webhook 알림
+                if webhook_notifier:
+                    webhook_result = await webhook_notifier.send(
+                        severity=classification.severity,
+                        summary=analysis.summary,
+                        root_cause=analysis.root_cause,
+                        evidence=analysis.evidence,
+                        impact=analysis.impact,
+                        recommendations=analysis.recommendations,
+                        alert_message=analysis.alert_message,
+                        follow_up=analysis.follow_up,
+                        metrics_snapshot=metrics_data,
+                        logs_snapshot=logs_data[:10],
+                    )
+                    result.notifications_sent["webhook"] = webhook_result.success
+                    if not webhook_result.success and not webhook_result.skipped:
+                        logger.warning(f"Webhook notification failed: {webhook_result.message}")
+
+                logger.info(f"Alert {fingerprint} analyzed and notifications sent")
+            else:
+                logger.info(
+                    f"Alert {fingerprint} classified as {classification.severity}, "
+                    "skipping detailed analysis"
+                )
+
     except Exception as e:
-        logger.error(f"Failed to process alertmanager webhook: {e}")
-        return JSONResponse(
-            status_code=500,
-            content={"status": "error", "message": str(e)}
-        )
+        logger.error(f"Error processing alert {fingerprint}: {e}", exc_info=True)
+
+    return result
+
+
+@app.post("/webhook/alertmanager")
+async def alertmanager_webhook(
+    payload: AlertmanagerPayload,
+    background_tasks: BackgroundTasks,
+):
+    """Alertmanager 알림 수신 엔드포인트
+
+    Alertmanager에서 전송한 알림을 수신하여 처리합니다.
+    - firing 알림: Claude 분석 파이프라인 실행
+    - resolved 알림: 로깅만 수행
+    """
+    logger.info(
+        f"Received alertmanager webhook: status={payload.status}, "
+        f"alerts_count={len(payload.alerts)}, receiver={payload.receiver}"
+    )
+
+    # 처리 결과 수집
+    results: list[AlertProcessingResult] = []
+
+    # 알림별 처리 (비동기 병렬 처리)
+    firing_alerts = [a for a in payload.alerts if a.status == "firing"]
+    resolved_alerts = [a for a in payload.alerts if a.status == "resolved"]
+
+    # Resolved 알림은 로깅만
+    for alert in resolved_alerts:
+        fingerprint = alert.fingerprint or alert.labels.get("alertname", "unknown")
+        logger.info(f"Alert resolved: {fingerprint}")
+        results.append(AlertProcessingResult(
+            alert_fingerprint=fingerprint,
+            status="resolved",
+            severity=alert.labels.get("severity", "low"),
+            analyzed=False,
+        ))
+
+    # Firing 알림 처리
+    if firing_alerts:
+        processing_tasks = [process_alert(alert) for alert in firing_alerts]
+        firing_results = await asyncio.gather(*processing_tasks, return_exceptions=True)
+
+        for result in firing_results:
+            if isinstance(result, Exception):
+                logger.error(f"Alert processing failed: {result}")
+            else:
+                results.append(result)
+
+    return {
+        "status": "processed",
+        "alerts_received": len(payload.alerts),
+        "alerts_firing": len(firing_alerts),
+        "alerts_resolved": len(resolved_alerts),
+        "results": [r.model_dump() for r in results],
+        "timestamp": datetime.utcnow().isoformat(),
+    }
 
 
 @app.post("/analyze")
