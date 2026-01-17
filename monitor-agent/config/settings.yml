@@ -4,6 +4,18 @@ collection:
   prometheus_url: ${PROMETHEUS_URL}
   loki_url: ${LOKI_URL}
 
+# 필터링 규칙 설정 (1단계: 규칙 기반 필터)
+filter:
+  cpu_threshold: 80.0
+  memory_threshold: 90.0
+  error_rate_threshold: 5.0
+  response_time_threshold_ms: 2000.0
+  error_log_keywords:
+    - "ERROR"
+    - "Exception"
+    - "FATAL"
+    - "CRITICAL"
+
 # Claude API 설정
 claude:
   classification_model: claude-haiku-3-5-20241022
