@@ -1,0 +1,33 @@
+# 수집 설정
+collection:
+  interval_seconds: 60
+  prometheus_url: ${PROMETHEUS_URL}
+  loki_url: ${LOKI_URL}
+
+# Claude API 설정
+claude:
+  classification_model: claude-haiku-3-5-20241022
+  analysis_model: claude-sonnet-4-20250514
+  max_retries: 3
+  history_count: 10
+
+# 알림 설정
+notification:
+  slack_webhook_url: ${SLACK_WEBHOOK_URL}
+  custom_webhook_url: ${CUSTOM_WEBHOOK_URL}
+  cooldown_minutes: 30
+
+# GitHub 설정 (고도화)
+github:
+  enabled: false
+  dry_run: true
+  token: ${GITHUB_TOKEN}
+  repo: ${GITHUB_REPO}
+  daily_pr_limit: 5
+  allowed_paths:
+    - "src/main/java/**"
+
+# 헬스체크
+health:
+  enabled: true
+  check_interval_seconds: 30
