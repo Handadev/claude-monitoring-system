@@ -38,24 +38,34 @@ Claude AI를 활용한 서버 모니터링 및 이상 탐지 시스템의 로컬
 
 ## 작업 관리 규약 (필수)
 
-### 작업 파일 생성
+### 작업 파일 구조 (2단계)
 
-모든 작업은 `tasks/task_yyyyMMdd.md` 파일에 기록하여 관리한다.
-
-- 파일 위치: `./tasks/task_yyyyMMdd.md`
-- 파일명 예시: `task_20260116.md`
-
-#### 파일 생성/추가 규칙
+작업은 **루트 tasks**와 **컴포넌트 tasks**로 분리하여 관리한다.
 
 ```
-작업 시작 시:
-1. 오늘 날짜의 task 파일이 존재하는가?
-   ├── YES → 기존 파일의 "작업 내역" 섹션 하단에 새 작업 추가
-   └── NO  → 새 task 파일 생성 (템플릿 사용)
+claude-monitor/
+├── tasks/
+│   └── task_yyyyMMdd.md           ← 루트: Phase별 전체 진행 상황
+│
+├── spring-app/
+│   └── tasks/
+│       └── task_yyyyMMdd.md       ← 컴포넌트: 세부 구현 작업
+│
+├── monitor-agent/
+│   └── tasks/
+│       └── task_yyyyMMdd.md
+│
+└── (other components)/
+    └── tasks/
+        └── task_yyyyMMdd.md
 ```
 
-- **동일 날짜**: 기존 `task_yyyyMMdd.md` 파일에 작업 추가
-- **다른 날짜**: 새로운 `task_yyyyMMdd.md` 파일 생성
+### 루트 tasks vs 컴포넌트 tasks
+
+| 구분 | 위치 | 역할 | 대분류 | 소분류 |
+|------|------|------|--------|--------|
+| **루트** | `./tasks/` | 전체 Phase 진행 상황 | Phase | 컴포넌트별 작업 |
+| **컴포넌트** | `./{컴포넌트}/tasks/` | 해당 컴포넌트 세부 작업 | Phase | 구현 단계 |
 
 ### 작업 상태 표시 (필수)
 
@@ -65,37 +75,7 @@ Claude AI를 활용한 서버 모니터링 및 이상 탐지 시스템의 로컬
 | `[-]` | 진행중 | 현재 진행 중인 작업 |
 | `[x]` | 완료 | 완료된 작업 |
 
-### 작업 구조
-
-큰 작업(대분류) 아래에 작은 작업(소분류)을 계층적으로 관리한다
-```markdown
-## 대분류 작업명
-
-### [-] 1. 큰 작업 A
-- [x] 1.1 작은 작업 A-1
-- [-] 1.2 작은 작업 A-2
-- [ ] 1.3 작은 작업 A-3
-
-### [ ] 2. 큰 작업 B
-- [ ] 2.1 작은 작업 B-1
-- [ ] 2.2 작은 작업 B-2
-```
-
-### 상태 업데이트 규칙 (강제)
-
-> **중요**: 작업 상태가 변경될 때마다 **반드시** 즉시 task 파일을 업데이트해야 한다.
-
-1. **작업 시작 시**: `[ ]` → `[-]` 로 변경 후 작업 진행
-2. **작업 완료 시**: `[-]` → `[x]` 로 변경
-3. **하위 작업 모두 완료 시**: 상위 작업도 `[x]`로 변경
-
-### Context 유실 대비
-
-- 프로그램 종료, 오류, context 유실 시 `tasks/task_yyyyMMdd.md` 파일을 확인하여 진행 상황 파악
-- `[-]` 상태인 작업부터 재개
-- 작업 재개 시 반드시 task 파일 먼저 읽고 현재 상태 확인
-
-### 작업 파일 템플릿
+### 루트 task 템플릿
 
 ```markdown
 # 작업 일지 - yyyy-MM-dd
@@ -105,22 +85,160 @@ Claude AI를 활용한 서버 모니터링 및 이상 탐지 시스템의 로컬
 
 ## 작업 내역
 
-### [-] 1. (대분류 작업명)
-- [ ] 1.1 (세부 작업)
-- [ ] 1.2 (세부 작업)
+### [-] Phase 1: Spring Boot 앱 + Prometheus + Grafana 기본 연동
+- [x] spring-app 설정 | a1b2c3d
+- [-] prometheus 설정
+- [ ] grafana 설정
 
-### [ ] 2. (대분류 작업명)
-- [ ] 2.1 (세부 작업)
+### [ ] Phase 2: Loki + Promtail 로그 수집 추가
+- [ ] loki 설정
+- [ ] promtail 설정
+- [ ] spring-app 로그 연동
 
 ## 메모
 - (작업 중 특이사항, 이슈, 참고사항 기록)
 ```
+
+### 컴포넌트 task 템플릿
+
+```markdown
+# spring-app 작업 일지 - yyyy-MM-dd
+
+## 작업 내역
+
+### [-] Phase 1: spring-app 기본 구성 및 메트릭 연동
+- [x] 1. Spring Boot 프로젝트 초기화
+- [-] 2. Actuator 의존성 추가 및 설정
+- [ ] 3. Prometheus 메트릭 엔드포인트 노출
+- [ ] 4. TDD 기반 테스트 구성
+
+### [ ] Phase 2: spring-app 로그 수집 연동
+- [ ] 1. logback-spring.xml 파일 생성
+- [ ] 2. JSON 포맷 로그 출력 설정
+- [ ] 3. /var/log/app 경로로 로그 파일 저장
+
+## 메모
+- (작업 중 특이사항, 이슈, 참고사항 기록)
+```
+
+### 상태 업데이트 규칙 (강제)
+
+> **중요**: 작업 상태가 변경될 때마다 **반드시** 즉시 task 파일을 업데이트해야 한다.
+> 이 규칙은 **루트 task**와 **컴포넌트 task** 모두에 해당하는 필수 법칙이다.
+
+1. **작업 시작 시**: `[ ]` → `[-]` 로 변경 후 작업 진행
+2. **작업 완료 시**: `[-]` → `[x]` 로 변경
+3. **하위 작업 모두 완료 시**: 상위 작업도 `[x]`로 변경
+
+### 루트-컴포넌트 동기화 규칙 (필수)
+
+```
+컴포넌트 작업 완료 시:
+1. 컴포넌트 task 파일에서 해당 작업 [x] 표시
+2. 루트 task 파일에서 해당 컴포넌트 항목도 [x] 표시
+3. 루트의 Phase 내 모든 컴포넌트 완료 시 → Phase도 [x] 표시
+```
+
+**예시 흐름:**
+
+```
+[컴포넌트] spring-app/tasks/task_20260117.md
+  Phase 1의 모든 작업 완료 → [x] 표시
+          ↓
+[루트] tasks/task_20260117.md
+  Phase 1의 "spring-app 설정" → [x] 표시
+          ↓
+  Phase 1의 모든 컴포넌트 완료 시 → Phase 1 [x] 표시
+```
+
+### Git Commit 규칙 (필수)
+
+> **중요**: 컴포넌트 작업 완료 시 **반드시** git commit을 수행하고, 루트 task에 commit ID를 기록해야 한다.
+
+#### Commit 시점
+
+```
+컴포넌트 작업 완료 시:
+1. qa-validator 검증 통과
+2. 컴포넌트 task 파일 [x] 표시
+3. git commit 수행
+4. 루트 task의 해당 소분류에 commit ID 추가
+```
+
+#### 루트 task Commit ID 형식
+
+```markdown
+### [-] Phase 1: Spring Boot 앱 + Prometheus + Grafana 기본 연동
+- [x] spring-app 설정 | a1b2c3d
+- [x] prometheus 설정 | b2c3d4e
+- [-] grafana 설정
+```
+
+#### Commit ID 규칙
+
+| 상황 | 규칙 | 예시 |
+|------|------|------|
+| **독립 작업** | 각 컴포넌트가 별도 commit | spring-app: `a1b2c3d`, prometheus: `b2c3d4e` |
+| **연관 작업** | 하나의 Phase 내 소분류들이 같은 commit | spring-app, prometheus 모두: `a1b2c3d` |
+
+#### 독립 작업 예시 (다른 Claude Code 세션)
+
+```markdown
+### [x] Phase 1: Spring Boot 앱 + Prometheus + Grafana 기본 연동
+- [x] spring-app 설정 | a1b2c3d    ← 세션 A가 작업
+- [x] prometheus 설정 | b2c3d4e    ← 세션 B가 작업
+- [x] grafana 설정 | c3d4e5f       ← 세션 C가 작업
+```
+
+#### 연관 작업 예시 (하나의 작업 단위)
+
+```markdown
+### [x] Phase 3: Monitor Agent 기본 구조
+- [x] 프로젝트 초기화 | d4e5f6g
+- [x] collectors 모듈 구현 | d4e5f6g    ← 같은 commit
+- [x] filters 모듈 구현 | d4e5f6g       ← 같은 commit
+```
+
+#### Commit 메시지 형식
+
+```bash
+# 형식
+git commit -m "Phase N: {컴포넌트명} - {작업 요약}"
+
+# 예시
+git commit -m "Phase 1: spring-app - Actuator 및 Prometheus 메트릭 설정"
+git commit -m "Phase 3: monitor-agent - collectors, filters 모듈 구현"
+```
+
+### 파일 생성/추가 규칙
+
+```
+작업 시작 시:
+1. 오늘 날짜의 task 파일이 존재하는가? (루트 & 컴포넌트 각각 확인)
+   ├── YES → 기존 파일의 "작업 내역" 섹션 하단에 새 작업 추가
+   └── NO  → 새 task 파일 생성 (템플릿 사용)
+```
+
+- **동일 날짜**: 기존 `task_yyyyMMdd.md` 파일에 작업 추가
+- **다른 날짜**: 새로운 `task_yyyyMMdd.md` 파일 생성
+
+### Context 유실 대비
+
+- 프로그램 종료, 오류, context 유실 시:
+  1. 먼저 `tasks/task_yyyyMMdd.md` (루트) 확인하여 전체 진행 상황 파악
+  2. `[-]` 상태인 컴포넌트의 task 파일 확인
+  3. 컴포넌트 task에서 `[-]` 상태인 작업부터 재개
+- 작업 재개 시 반드시 루트 → 컴포넌트 순으로 task 파일 읽고 현재 상태 확인
 
 ### 금지 사항
 
 - 작업 상태 변경 없이 다음 작업으로 넘어가기 금지
 - task 파일 업데이트 없이 코드 작업 진행 금지
 - `[-]` 상태 작업이 2개 이상 동시에 존재하는 것 금지 (한 번에 하나의 작업만 진행)
+- **컴포넌트 작업 완료 후 루트 task 미업데이트 금지**
+- **루트 task만 업데이트하고 컴포넌트 task 미업데이트 금지**
+- **작업 완료 후 git commit 없이 다음 작업으로 넘어가기 금지**
+- **루트 task에 commit ID 미기록 금지**
 
 ---
 
@@ -330,10 +448,13 @@ claude-monitor/
 ├── .env.example
 ├── .gitignore
 │
-├── tasks/
+├── tasks/                              ← 루트 tasks (Phase별 전체 진행)
 │   └── task_yyyyMMdd.md
 │
 ├── spring-app/
+│   ├── CLAUDE.md
+│   ├── tasks/                          ← 컴포넌트 tasks
+│   │   └── task_yyyyMMdd.md
 │   ├── Dockerfile
 │   ├── build.gradle
 │   ├── settings.gradle
@@ -349,19 +470,34 @@ claude-monitor/
 │               └── logback-spring.xml
 │
 ├── prometheus/
+│   ├── CLAUDE.md
+│   ├── tasks/
+│   │   └── task_yyyyMMdd.md
 │   ├── prometheus.yml
 │   └── alert-rules.yml
 │
 ├── alertmanager/
+│   ├── CLAUDE.md
+│   ├── tasks/
+│   │   └── task_yyyyMMdd.md
 │   └── alertmanager.yml
 │
 ├── loki/
+│   ├── CLAUDE.md
+│   ├── tasks/
+│   │   └── task_yyyyMMdd.md
 │   └── loki-config.yml
 │
 ├── promtail/
+│   ├── CLAUDE.md
+│   ├── tasks/
+│   │   └── task_yyyyMMdd.md
 │   └── promtail-config.yml
 │
 ├── grafana/
+│   ├── CLAUDE.md
+│   ├── tasks/
+│   │   └── task_yyyyMMdd.md
 │   ├── provisioning/
 │   │   ├── datasources/
 │   │   │   └── datasources.yml
@@ -371,6 +507,9 @@ claude-monitor/
 │       └── spring-app.json
 │
 └── monitor-agent/
+    ├── CLAUDE.md
+    ├── tasks/
+    │   └── task_yyyyMMdd.md
     ├── Dockerfile
     ├── requirements.txt
     ├── config/
