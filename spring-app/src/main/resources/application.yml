@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: spring-app
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      show-details: always
+    prometheus:
+      enabled: true
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  level:
+    root: INFO
+  file:
+    name: /var/log/app/application.log
+
+server:
+  port: 8080
