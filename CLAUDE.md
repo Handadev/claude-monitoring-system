@@ -525,7 +525,7 @@ claude-monitor/
     │   ├── filters/
     │   ├── notifiers/
     │   ├── storage/
-    │   └── github/
+    │   └── github_pr/
     └── data/
 ```
 

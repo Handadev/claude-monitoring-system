@@ -39,7 +39,7 @@ monitor-agent/
 │   ├── storage/
 │   │   ├── __init__.py
 │   │   └── history.py
-│   └── github/
+│   └── github_pr/
 │       ├── __init__.py
 │       └── pr_generator.py
 └── data/
