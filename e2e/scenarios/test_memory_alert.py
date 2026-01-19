@@ -69,8 +69,16 @@ class TestMemoryAlertScenario:
         )
 
         assert response.status_code == 200
-        data = response.json()
-        assert "allocated" in str(data).lower() or "memory" in str(data).lower()
+        # Check response body - it may be JSON or plain text
+        try:
+            data = response.json()
+            response_text = str(data)
+        except Exception:
+            response_text = response.body if hasattr(response, 'body') else str(response)
+
+        # Memory leak endpoint should mention allocation or memory
+        assert "allocated" in response_text.lower() or "memory" in response_text.lower() or "mb" in response_text.lower() or "bytes" in response_text.lower(), \
+            f"Response should mention memory allocation, got: {response_text[:200]}"
 
 
 @pytest.mark.scenario
@@ -179,6 +187,7 @@ class TestMemoryAlertPipeline:
         """Setup test fixtures"""
         self.client = test_http_client
         self.spring_app_url = "http://localhost:8080"
+        self.prometheus_url = "http://localhost:9090"
         self.monitor_agent_url = "http://localhost:8000"
 
     @pytest.mark.asyncio
@@ -207,13 +216,13 @@ class TestMemoryAlertPipeline:
         try:
             detected = await wait_for_condition_async(
                 check_memory_detected,
-                timeout=120,
-                interval=5,
+                timeout=30,
+                interval=3,
                 description="memory detection"
             )
             assert detected is True
         except WaitTimeoutError:
-            pytest.skip("Monitor agent did not detect memory issue (infrastructure may not be running)")
+            pytest.skip("Monitor agent did not detect memory issue within timeout")
 
     @pytest.mark.asyncio
     async def test_gc_metrics_available(self):

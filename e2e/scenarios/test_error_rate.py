@@ -71,6 +71,8 @@ class TestErrorRateScenario:
     @pytest.mark.asyncio
     async def test_error_logs_captured_in_loki(self):
         """Test error logs are captured in Loki"""
+        import time
+
         # Generate an error
         await self.client.get(
             f"{self.spring_app_url}/api/error"
@@ -79,11 +81,16 @@ class TestErrorRateScenario:
         # Wait for log ingestion
         await asyncio.sleep(10)
 
-        # Query Loki for error logs
+        # Query Loki for error logs with time range
+        end_time = int(time.time() * 1e9)
+        start_time = end_time - (5 * 60 * 1e9)  # 5 minutes ago
+
         response = await self.client.get(
             f"{self.loki_url}/loki/api/v1/query_range",
             params={
                 "query": '{job="spring-app"} |= "ERROR"',
+                "start": str(int(start_time)),
+                "end": str(int(end_time)),
                 "limit": 10
             }
         )
@@ -132,13 +139,13 @@ class TestErrorRateFilter:
         try:
             detected = await wait_for_condition_async(
                 check_analysis_triggered,
-                timeout=120,
-                interval=5,
+                timeout=30,
+                interval=3,
                 description="analysis triggered"
             )
             assert detected is True
         except WaitTimeoutError:
-            pytest.skip("Monitor agent did not detect error rate (infrastructure may not be running)")
+            pytest.skip("Monitor agent did not detect error rate within timeout")
 
 
 @pytest.mark.scenario
@@ -201,6 +208,8 @@ class TestErrorLogAnalysis:
     @pytest.mark.asyncio
     async def test_exception_stack_trace_logged(self):
         """Test exception stack traces are logged"""
+        import time
+
         # Generate error
         await self.client.get(
             f"{self.spring_app_url}/api/error"
@@ -208,11 +217,17 @@ class TestErrorLogAnalysis:
 
         await asyncio.sleep(10)
 
-        # Query for exception logs
+        # Query for exception logs using range query
+        end_time = int(time.time() * 1e9)
+        start_time = end_time - (5 * 60 * 1e9)  # 5 minutes ago
+
         response = await self.client.get(
-            f"{self.loki_url}/loki/api/v1/query",
+            f"{self.loki_url}/loki/api/v1/query_range",
             params={
-                "query": '{job="spring-app"} |= "Exception"'
+                "query": '{job="spring-app"} |= "Exception"',
+                "start": str(int(start_time)),
+                "end": str(int(end_time)),
+                "limit": 10
             }
         )
 

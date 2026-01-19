@@ -188,6 +188,23 @@ class PrometheusCollector:
         """
         return await self.query("up")
 
+    async def get_alerts(self) -> dict[str, Any]:
+        """
+        현재 발생한 알림 조회
+
+        Returns:
+            Prometheus alerts API 응답
+        """
+        client = await self._get_client()
+
+        try:
+            response = await client.get(f"{self.base_url}/api/v1/alerts")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError as e:
+            logger.error(f"Failed to get alerts: {e}")
+            raise
+
     async def collect_all_metrics(self, job: str = "spring-app") -> dict[str, Any]:
         """
         모든 주요 메트릭 수집

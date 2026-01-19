@@ -9,7 +9,7 @@
 name: classify
 description: 메트릭과 로그 데이터를 분석하여 이상 여부와 심각도를 빠르게 분류
 
-model: claude-haiku-3-5-20241022
+model: claude-3-5-haiku-20241022
 max_tokens: 500
 temperature: 0.1
 
@@ -58,13 +58,13 @@ user_template: |
   반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 없이 JSON만 출력하세요.
 
   ```json
-  {
+  {{
     "is_anomaly": true/false,
     "severity": "low" | "medium" | "high" | "critical",
     "confidence": 0.0-1.0,
     "reason": "판단 근거 한 줄 요약",
     "key_indicators": ["주요 지표1", "주요 지표2"]
-  }
+  }}
   ```
 
 # 응답 파싱 설정

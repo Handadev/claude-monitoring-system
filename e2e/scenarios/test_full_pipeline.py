@@ -151,6 +151,12 @@ class TestAlertTriggerPipeline:
     @pytest.mark.asyncio
     async def test_monitor_agent_receives_alert(self):
         """Test Monitor Agent receives alert webhook"""
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        starts_at = now.isoformat()
+        ends_at = "0001-01-01T00:00:00Z"  # Alertmanager uses this for firing alerts
+
         # Simulate alert webhook to monitor agent
         alert_payload = {
             "receiver": "monitor-agent",
@@ -165,7 +171,10 @@ class TestAlertTriggerPipeline:
                     "annotations": {
                         "summary": "Test alert for E2E",
                         "description": "This is a test alert"
-                    }
+                    },
+                    "startsAt": starts_at,
+                    "endsAt": ends_at,
+                    "generatorURL": "http://prometheus:9090/graph"
                 }
             ]
         }
@@ -282,11 +291,18 @@ class TestEndToEndScenario:
         )
         assert response.status_code == 200
 
-        # Step 4: Check Loki has error logs
+        # Step 4: Check Loki has error logs (use range query)
+        import time
+        end_time = int(time.time() * 1e9)
+        start_time = end_time - (5 * 60 * 1e9)  # 5 minutes ago
+
         response = await self.client.get(
-            f"{self.loki_url}/loki/api/v1/query",
+            f"{self.loki_url}/loki/api/v1/query_range",
             params={
-                "query": '{job="spring-app"} |= "ERROR"'
+                "query": '{job="spring-app"} |= "ERROR"',
+                "start": str(int(start_time)),
+                "end": str(int(end_time)),
+                "limit": 100
             }
         )
         assert response.status_code == 200
@@ -318,6 +334,12 @@ class TestEndToEndScenario:
     @pytest.mark.asyncio
     async def test_concurrent_alerts(self):
         """Test pipeline handles concurrent alerts"""
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+        starts_at = now.isoformat()
+        ends_at = "0001-01-01T00:00:00Z"
+
         # Send multiple alerts concurrently
         alert_payload = {
             "receiver": "monitor-agent",
@@ -326,7 +348,10 @@ class TestEndToEndScenario:
                 {
                     "status": "firing",
                     "labels": {"alertname": f"ConcurrentTest{i}", "severity": "medium"},
-                    "annotations": {"summary": f"Concurrent test {i}"}
+                    "annotations": {"summary": f"Concurrent test {i}"},
+                    "startsAt": starts_at,
+                    "endsAt": ends_at,
+                    "generatorURL": "http://prometheus:9090/graph"
                 }
                 for i in range(3)
             ]

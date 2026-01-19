@@ -84,10 +84,23 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Activate virtual environment if exists
+if [[ -d "$SCRIPT_DIR/.venv" ]]; then
+    echo -e "${BLUE}Activating virtual environment (.venv)${NC}"
+    source "$SCRIPT_DIR/.venv/bin/activate"
+elif [[ -d "$SCRIPT_DIR/venv" ]]; then
+    echo -e "${BLUE}Activating virtual environment (venv)${NC}"
+    source "$SCRIPT_DIR/venv/bin/activate"
+fi
+
 # Check if pytest is available
 if ! command -v pytest &> /dev/null; then
     echo -e "${RED}Error: pytest is not installed${NC}"
-    echo "Install with: pip install -r $SCRIPT_DIR/requirements.txt"
+    echo "Install with:"
+    echo "  cd $SCRIPT_DIR"
+    echo "  uv venv .venv"
+    echo "  source .venv/bin/activate"
+    echo "  uv pip install -r requirements.txt"
     exit 1
 fi
 

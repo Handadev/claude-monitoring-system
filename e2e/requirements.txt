@@ -28,3 +28,7 @@ pyyaml>=6.0.1
 
 # Data validation
 pydantic>=2.5.0
+
+# Monitor agent dependencies (for functional tests)
+anthropic>=0.18.0
+aiosqlite>=0.19.0

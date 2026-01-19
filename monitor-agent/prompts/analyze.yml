@@ -66,28 +66,28 @@ user_template: |
   반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 없이 JSON만 출력하세요.
 
   ```json
-  {
+  {{
     "summary": "상황 요약 (1-2문장, 운영자가 빠르게 파악할 수 있도록)",
     "root_cause": "추정되는 근본 원인",
     "evidence": [
       "근거1: 구체적인 메트릭/로그 데이터 인용",
       "근거2: 패턴 또는 상관관계 설명"
     ],
-    "impact": {
+    "impact": {{
       "current": "현재 영향 범위",
       "potential": "방치 시 예상 영향"
-    },
+    }},
     "recommendations": [
-      {
+      {{
         "action": "구체적인 조치 내용",
         "priority": "immediate | high | medium | low",
         "reason": "이 조치가 필요한 이유"
-      }
+      }}
     ],
     "related_history": "이전 유사 사례와의 연관성 (없으면 null)",
     "alert_message": "Slack/Webhook으로 전송할 간결한 알림 메시지",
     "follow_up": "추가 모니터링이 필요한 항목"
-  }
+  }}
   ```
 
 # 응답 파싱 설정
