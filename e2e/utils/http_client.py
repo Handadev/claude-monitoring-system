@@ -19,8 +19,8 @@ class HttpResponse:
     def ok(self) -> bool:
         return 200 <= self.status_code < 300
 
-    @property
     def json(self) -> Any:
+        """Get body as JSON (method for compatibility with httpx)"""
         return self.body if isinstance(self.body, (dict, list)) else None
 
 
@@ -72,10 +72,12 @@ class TestHttpClient:
     # Async methods
     # ============================================================
 
-    async def get(self, path: str, params: Optional[dict] = None, headers: Optional[dict] = None) -> HttpResponse:
+    async def get(self, path: str, params: Optional[dict] = None, headers: Optional[dict] = None,
+                  timeout: Optional[float] = None) -> HttpResponse:
         """Async GET request"""
         client = await self._get_client()
-        resp = await client.get(path, params=params, headers=headers)
+        req_timeout = timeout or self.timeout
+        resp = await client.get(path, params=params, headers=headers, timeout=req_timeout)
         return self._to_response(resp)
 
     async def post(self, path: str, json: Optional[dict] = None, data: Optional[dict] = None,

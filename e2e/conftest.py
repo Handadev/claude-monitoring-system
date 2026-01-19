@@ -102,6 +102,15 @@ def project_root() -> Path:
 # HTTP Client Fixtures
 # ============================================================
 
+from utils.http_client import TestHttpClient
+
+
+@pytest.fixture
+def test_http_client() -> TestHttpClient:
+    """Provide TestHttpClient for E2E scenario tests"""
+    return TestHttpClient(base_url="")
+
+
 @pytest.fixture
 async def http_client() -> AsyncGenerator[httpx.AsyncClient, None]:
     """Provide async HTTP client for tests"""
