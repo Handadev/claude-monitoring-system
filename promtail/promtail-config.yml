@@ -21,6 +21,6 @@ scrape_configs:
           expressions:
             level: level
             message: message
-            timestamp: "@timestamp"
+            timestamp: timestamp
       - labels:
           level:

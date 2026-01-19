@@ -23,6 +23,7 @@ RUN mkdir -p /app/data
 ENV PROMETHEUS_URL=http://prometheus:9090
 ENV LOKI_URL=http://loki:3100
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app/src
 
 # 헬스체크
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
