@@ -451,6 +451,21 @@ claude-monitor/
 ├── tasks/                              ← 루트 tasks (Phase별 전체 진행)
 │   └── task_yyyyMMdd.md
 │
+├── e2e/                                ← E2E 테스트 (Wave 9)
+│   ├── CLAUDE.md
+│   ├── tasks/
+│   │   └── task_yyyyMMdd.md
+│   ├── conftest.py
+│   ├── pytest.ini
+│   ├── requirements.txt
+│   ├── run_tests.sh
+│   ├── infrastructure/                 # Level 1: Docker 인프라 검증
+│   ├── integration/                    # Level 2: 컴포넌트 연동 검증
+│   ├── functional/                     # Level 3: 모듈 기능 검증
+│   ├── scenarios/                      # Level 4: E2E 시나리오
+│   ├── mocks/                          # Mock 서버 (Claude, Slack, Webhook)
+│   └── utils/                          # 테스트 유틸리티
+│
 ├── spring-app/
 │   ├── CLAUDE.md
 │   ├── tasks/                          ← 컴포넌트 tasks
@@ -577,6 +592,16 @@ docker-compose logs -f monitor-agent
 | Alertmanager | http://localhost:9093 |
 | Loki | http://localhost:3100 |
 | Grafana | http://localhost:3000 (admin/admin) |
+| Monitor Agent | http://localhost:8000 |
+
+### Monitor Agent 엔드포인트
+
+| 엔드포인트 | 메서드 | 설명 |
+|------------|--------|------|
+| `/health` | GET | 헬스체크 |
+| `/status` | GET | 상태 조회 |
+| `/webhook/alertmanager` | POST | Alertmanager 웹훅 수신 |
+| `/analyze` | POST | 수동 분석 트리거 |
 
 ### 중지
 
@@ -599,15 +624,90 @@ docker-compose down -v
 
 ---
 
+## E2E 테스트
+
+### 테스트 레벨
+
+| Level | 디렉토리 | 설명 | Marker |
+|-------|----------|------|--------|
+| Level 1 | `e2e/infrastructure/` | Docker 인프라 검증 | `@pytest.mark.infrastructure` |
+| Level 2 | `e2e/integration/` | 컴포넌트 간 연동 검증 | `@pytest.mark.integration` |
+| Level 3 | `e2e/functional/` | Monitor Agent 모듈 검증 | `@pytest.mark.functional` |
+| Level 4 | `e2e/scenarios/` | 전체 파이프라인 E2E | `@pytest.mark.scenario` |
+
+### 테스트 실행
+
+```bash
+# 의존성 설치
+cd e2e && pip install -r requirements.txt
+
+# 전체 테스트
+./run_tests.sh
+
+# 레벨별 실행
+./run_tests.sh infra        # Level 1: 인프라
+./run_tests.sh integration  # Level 2: 연동
+./run_tests.sh functional   # Level 3: 기능
+./run_tests.sh scenario     # Level 4: E2E
+
+# 옵션
+./run_tests.sh all -v       # Verbose
+./run_tests.sh all -x       # 첫 실패시 중단
+./run_tests.sh all -c       # Coverage 포함
+```
+
+### pytest 직접 사용
+
+```bash
+cd e2e
+
+# 전체 테스트
+pytest -v
+
+# 특정 레벨
+pytest -v -m infrastructure
+pytest -v -m scenario
+
+# 특정 테스트
+pytest -v scenarios/test_full_pipeline.py::TestEndToEndScenario::test_complete_flow
+```
+
+### Mock 서버
+
+테스트 시 실제 외부 서비스 대신 Mock 서버 사용:
+
+| Mock | 포트 | 용도 |
+|------|------|------|
+| Mock Claude API | 9999 | Claude API 비용 절감 |
+| Mock Slack | 9998 | Slack Webhook 검증 |
+| Mock Webhook | 9997 | Custom Webhook 검증 |
+
+### 테스트 환경 변수
+
+`e2e/.env.test.example`을 `e2e/.env.test`로 복사하여 설정:
+
+| 변수 | 기본값 | 설명 |
+|------|--------|------|
+| `SPRING_APP_URL` | http://localhost:8080 | Spring App URL |
+| `PROMETHEUS_URL` | http://localhost:9090 | Prometheus URL |
+| `MONITOR_AGENT_URL` | http://localhost:8000 | Monitor Agent URL |
+| `USE_MOCK_CLAUDE` | true | Claude API Mock 사용 여부 |
+
+> 상세 문서: `e2e/CLAUDE.md` 참조
+
+---
+
 ## 구현 순서 (권장)
 
-1. **Phase 1**: Spring Boot 앱 + Prometheus + Grafana 기본 연동
-2. **Phase 2**: Loki + Promtail 로그 수집 추가
-3. **Phase 3**: Monitor Agent 기본 구조 (수집 + 필터링)
-4. **Phase 4**: Claude API 연동 (분류 + 분석)
-5. **Phase 5**: 알림 시스템 (Slack + Webhook)
-6. **Phase 6**: Grafana 대시보드 완성 (분석 이력 포함)
-7. **Phase 7**: (고도화) GitHub PR 자동 생성
+1. **Wave 1**: Spring Boot 앱 + Prometheus + Grafana 기본 연동
+2. **Wave 2**: Loki + Promtail 로그 수집 추가
+3. **Wave 3**: Monitor Agent 기본 구조 (수집 + 필터링)
+4. **Wave 4**: Claude API 연동 (분류 + 분석)
+5. **Wave 5**: 알림 시스템 (Slack + Webhook)
+6. **Wave 6**: Grafana 대시보드 완성 (분석 이력 포함)
+7. **Wave 7**: Alertmanager 연동 및 알림 라우팅
+8. **Wave 8**: (고도화) GitHub PR 자동 생성
+9. **Wave 9**: E2E 테스트 인프라 구축
 
 ---
 
