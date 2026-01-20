@@ -31,7 +31,7 @@ notification:
 
 # GitHub 설정 (고도화)
 github:
-  enabled: false
+  enabled: true
   dry_run: true
   token: ${GITHUB_TOKEN}
   repo: ${GITHUB_REPO}

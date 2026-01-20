@@ -12,6 +12,6 @@
 - daily_pr_limit으로 일일 PR 생성 제한
 """
 
-from .pr_generator import PRGenerator, PRResult
+from .pr_generator import PRGenerator, PRResult, CodeFix
 
-__all__ = ["PRGenerator", "PRResult"]
+__all__ = ["PRGenerator", "PRResult", "CodeFix"]

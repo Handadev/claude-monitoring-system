@@ -69,40 +69,40 @@ user_template: |
   반드시 아래 JSON 형식으로만 응답하세요. 다른 텍스트 없이 JSON만 출력하세요.
 
   ```json
-  {
+  {{
     "can_fix": true/false,
     "confidence": 0.0-1.0,
     "file_path": "수정할 파일의 전체 경로",
     "original_code": "수정 대상 코드 블록 (컨텍스트 포함)",
     "fixed_code": "수정된 코드 블록",
     "changes": [
-      {
+      {{
         "line_range": "시작줄-끝줄",
         "description": "이 부분에서 무엇을 변경했는지"
-      }
+      }}
     ],
-    "explanation": {
+    "explanation": {{
       "problem": "코드에서 발생한 문제",
       "solution": "적용한 해결 방법",
       "rationale": "이 해결 방법을 선택한 이유"
-    },
-    "risk_assessment": {
+    }},
+    "risk_assessment": {{
       "level": "low | medium | high",
       "factors": ["위험 요소1", "위험 요소2"],
       "mitigation": "위험 완화 방법"
-    },
-    "test_suggestion": {
+    }},
+    "test_suggestion": {{
       "unit_test": "단위 테스트 작성 제안",
       "integration_test": "통합 테스트 작성 제안 (필요시)",
       "manual_test": "수동 테스트 방법"
-    },
-    "pr_metadata": {
+    }},
+    "pr_metadata": {{
       "title": "PR 제목 (conventional commit 형식)",
       "description": "PR 설명 (마크다운)",
       "labels": ["bug", "hotfix 등 적절한 라벨"]
-    },
+    }},
     "cannot_fix_reason": "수정 불가 시 그 이유 (can_fix가 false인 경우)"
-  }
+  }}
   ```
 
 # 응답 파싱 설정

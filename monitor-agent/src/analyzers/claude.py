@@ -76,6 +76,39 @@ class AnalysisResult:
         }
 
 
+@dataclass
+class CodeFixResult:
+    """코드 수정 제안 결과 (고도화 기능)"""
+    can_fix: bool
+    confidence: float
+    file_path: Optional[str]
+    original_code: Optional[str]
+    fixed_code: Optional[str]
+    changes: list[dict[str, str]]
+    explanation: dict[str, str]
+    risk_assessment: dict[str, Any]
+    test_suggestion: dict[str, str]
+    pr_metadata: dict[str, Any]
+    cannot_fix_reason: Optional[str]
+    raw_response: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """딕셔너리로 변환"""
+        return {
+            "can_fix": self.can_fix,
+            "confidence": self.confidence,
+            "file_path": self.file_path,
+            "original_code": self.original_code,
+            "fixed_code": self.fixed_code,
+            "changes": self.changes,
+            "explanation": self.explanation,
+            "risk_assessment": self.risk_assessment,
+            "test_suggestion": self.test_suggestion,
+            "pr_metadata": self.pr_metadata,
+            "cannot_fix_reason": self.cannot_fix_reason,
+        }
+
+
 class ClaudeAnalyzer:
     """Claude API를 사용한 이상 분석기
 
@@ -115,6 +148,7 @@ class ClaudeAnalyzer:
         # 프롬프트 로드
         self._classify_prompt: Optional[dict] = None
         self._analyze_prompt: Optional[dict] = None
+        self._code_fix_prompt: Optional[dict] = None
 
         logger.info(
             f"ClaudeAnalyzer initialized - classification: {self.classification_model}, "
@@ -154,6 +188,13 @@ class ClaudeAnalyzer:
         if self._analyze_prompt is None:
             self._analyze_prompt = self._load_prompt("analyze")
         return self._analyze_prompt
+
+    @property
+    def code_fix_prompt(self) -> dict[str, Any]:
+        """코드 수정 프롬프트 (lazy loading)"""
+        if self._code_fix_prompt is None:
+            self._code_fix_prompt = self._load_prompt("code_fix")
+        return self._code_fix_prompt
 
     def _parse_json_response(self, text: str) -> dict[str, Any]:
         """JSON 응답 파싱
@@ -379,6 +420,112 @@ class ClaudeAnalyzer:
             )
 
         return "\n".join(formatted)
+
+    @retry(
+        retry=retry_if_exception_type((RateLimitError, APIConnectionError)),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=1, max=10),
+        before_sleep=lambda retry_state: logger.warning(
+            f"Retrying generate_code_fix after error: {retry_state.outcome.exception()}"
+        ),
+    )
+    async def generate_code_fix(
+        self,
+        error_type: str,
+        error_message: str,
+        stack_trace: str,
+        root_cause: str,
+        severity: str,
+        file_path: str,
+        source_code: str,
+        recent_commits: str = "최근 커밋 이력 없음",
+    ) -> CodeFixResult:
+        """코드 수정 제안 생성 (고도화 기능)
+
+        에러 정보와 소스 코드를 바탕으로 코드 수정안을 생성합니다.
+
+        Args:
+            error_type: 에러 타입 (예: RuntimeException)
+            error_message: 에러 메시지
+            stack_trace: 스택 트레이스
+            root_cause: 분석된 근본 원인
+            severity: 심각도
+            file_path: 수정 대상 파일 경로
+            source_code: 관련 소스 코드
+            recent_commits: 최근 관련 커밋 이력
+
+        Returns:
+            CodeFixResult: 코드 수정 제안 결과
+        """
+        prompt = self.code_fix_prompt
+
+        # 사용자 메시지 생성
+        from datetime import datetime
+        user_content = prompt["user_template"].format(
+            timestamp=datetime.utcnow().isoformat(),
+            error_type=error_type,
+            error_message=error_message,
+            stack_trace=stack_trace,
+            root_cause=root_cause,
+            severity=severity,
+            file_path=file_path,
+            source_code=source_code,
+            recent_commits=recent_commits,
+        )
+
+        logger.info(f"Generating code fix for: {file_path}")
+        logger.debug(f"Calling generate_code_fix with model: {self.analysis_model}")
+
+        try:
+            response = await self.client.messages.create(
+                model=self.analysis_model,
+                max_tokens=prompt.get("max_tokens", 4000),
+                temperature=prompt.get("temperature", 0.1),
+                system=prompt["system"],
+                messages=[{"role": "user", "content": user_content}],
+            )
+
+            raw_response = response.content[0].text
+            logger.debug(f"Code fix raw response: {raw_response}")
+
+            # JSON 파싱
+            result = self._parse_json_response(raw_response)
+
+            return CodeFixResult(
+                can_fix=result.get("can_fix", False),
+                confidence=result.get("confidence", 0.0),
+                file_path=result.get("file_path"),
+                original_code=result.get("original_code"),
+                fixed_code=result.get("fixed_code"),
+                changes=result.get("changes", []),
+                explanation=result.get("explanation", {}),
+                risk_assessment=result.get("risk_assessment", {}),
+                test_suggestion=result.get("test_suggestion", {}),
+                pr_metadata=result.get("pr_metadata", {}),
+                cannot_fix_reason=result.get("cannot_fix_reason"),
+                raw_response=raw_response,
+            )
+
+        except APIStatusError as e:
+            logger.error(f"Claude API error in generate_code_fix: {e.status_code} - {e.message}")
+            raise
+        except json.JSONDecodeError as e:
+            logger.error(f"Failed to parse code fix response: {e}")
+            # 파싱 실패 시 기본 응답 반환
+            return CodeFixResult(
+                can_fix=False,
+                confidence=0.0,
+                file_path=None,
+                original_code=None,
+                fixed_code=None,
+                changes=[],
+                explanation={},
+                risk_assessment={},
+                test_suggestion={},
+                pr_metadata={},
+                cannot_fix_reason="코드 수정 응답 파싱 실패",
+                raw_response=raw_response if "raw_response" in locals() else "",
+            )
 
     async def close(self) -> None:
         """리소스 정리"""

@@ -22,10 +22,11 @@ from pydantic import BaseModel, Field
 
 # 내부 모듈 임포트
 from collectors import PrometheusCollector, LokiCollector
-from analyzers import ClaudeAnalyzer, ClassificationResult, AnalysisResult
+from analyzers import ClaudeAnalyzer, ClassificationResult, AnalysisResult, CodeFixResult
 from filters import RuleBasedFilter
 from storage import HistoryStorage
 from notifiers import SlackNotifier, WebhookNotifier
+from github_pr import PRGenerator, CodeFix, PRResult
 
 # 로깅 설정
 logging.basicConfig(
@@ -69,6 +70,8 @@ class AlertProcessingResult(BaseModel):
     analyzed: bool
     classification: Optional[dict] = None
     analysis: Optional[dict] = None
+    code_fix: Optional[dict] = None
+    pr_result: Optional[dict] = None
     notifications_sent: dict[str, bool] = Field(default_factory=dict)
 
 
@@ -98,6 +101,7 @@ claude_analyzer: Optional[ClaudeAnalyzer] = None
 history_storage: Optional[HistoryStorage] = None
 slack_notifier: Optional[SlackNotifier] = None
 webhook_notifier: Optional[WebhookNotifier] = None
+pr_generator: Optional[PRGenerator] = None
 
 
 async def monitoring_job():
@@ -121,7 +125,7 @@ async def monitoring_job():
 async def lifespan(app: FastAPI):
     """애플리케이션 라이프사이클 관리"""
     global config, prometheus_collector, loki_collector, rule_filter
-    global claude_analyzer, history_storage, slack_notifier, webhook_notifier
+    global claude_analyzer, history_storage, slack_notifier, webhook_notifier, pr_generator
 
     # 시작 시
     logger.info("Monitor Agent starting...")
@@ -163,6 +167,14 @@ async def lifespan(app: FastAPI):
         cooldown_minutes=notification_config.get("cooldown_minutes", 30),
     )
 
+    # PRGenerator (고도화 기능)
+    github_config = config.get("github", {})
+    pr_generator = PRGenerator(config=github_config)
+    logger.info(
+        f"PRGenerator initialized - enabled: {pr_generator.enabled}, "
+        f"dry_run: {pr_generator.dry_run}"
+    )
+
     logger.info("All modules initialized successfully")
 
     # 스케줄러 시작
@@ -184,6 +196,8 @@ async def lifespan(app: FastAPI):
         await slack_notifier.close()
     if webhook_notifier:
         await webhook_notifier.close()
+    if pr_generator:
+        pr_generator.close()
     # HistoryStorage는 각 쿼리마다 연결을 열고 닫으므로 별도 close 불필요
 
     logger.info("All resources cleaned up")
@@ -222,6 +236,132 @@ async def get_status():
             "jobs": [job.id for job in scheduler.get_jobs()]
         }
     }
+
+
+def _extract_error_info_from_logs(logs: list[dict[str, Any]]) -> dict[str, str]:
+    """로그에서 에러 정보 추출
+
+    Args:
+        logs: 에러 로그 목록
+
+    Returns:
+        에러 정보 (error_type, error_message, stack_trace, file_path)
+    """
+    error_type = "Unknown"
+    error_message = ""
+    stack_trace = ""
+    file_path = ""
+
+    for log in logs:
+        log_text = log.get("message", "") or log.get("line", "") or str(log)
+
+        # Exception 타입 추출
+        if "Exception" in log_text or "Error" in log_text:
+            # java.lang.RuntimeException: message 형식
+            import re
+            exception_match = re.search(r'(\w+(?:\.\w+)*(?:Exception|Error))[:\s]+(.+?)(?:\n|$)', log_text)
+            if exception_match:
+                error_type = exception_match.group(1).split(".")[-1]
+                error_message = exception_match.group(2).strip()
+
+        # 스택 트레이스 수집
+        if "at " in log_text or "Caused by" in log_text:
+            stack_trace += log_text + "\n"
+
+        # 파일 경로 추출 (Java 스택 트레이스에서)
+        file_match = re.search(r'at\s+[\w.]+\((\w+\.java):(\d+)\)', log_text) if 'at ' in log_text else None
+        if file_match and not file_path:
+            java_file = file_match.group(1)
+            # 일반적인 Spring Boot 경로 패턴
+            file_path = f"src/main/java/com/example/app/{java_file}"
+
+    return {
+        "error_type": error_type,
+        "error_message": error_message or "No error message found",
+        "stack_trace": stack_trace or "No stack trace available",
+        "file_path": file_path or "src/main/java/com/example/app/controller/TestController.java",
+    }
+
+
+async def _generate_code_fix_and_pr(
+    alert: AlertmanagerAlert,
+    classification: ClassificationResult,
+    analysis: AnalysisResult,
+    logs_data: list[dict[str, Any]],
+    result: AlertProcessingResult,
+) -> None:
+    """코드 수정 제안 생성 및 PR 생성 (고도화 기능)
+
+    Args:
+        alert: Alertmanager 알림
+        classification: 분류 결과
+        analysis: 분석 결과
+        logs_data: 로그 데이터
+        result: 처리 결과 (업데이트됨)
+    """
+    fingerprint = alert.fingerprint or alert.labels.get("alertname", "unknown")
+
+    try:
+        # 에러 정보 추출
+        error_info = _extract_error_info_from_logs(logs_data)
+
+        # 소스 코드 가져오기 (GitHub API 사용)
+        source_code = ""
+        if pr_generator:
+            source_code = pr_generator.get_file_content(error_info["file_path"]) or ""
+
+        if not source_code:
+            logger.warning(f"Could not fetch source code for {error_info['file_path']}")
+            # 소스 코드 없이도 수정 제안 시도 (Claude가 일반적인 조언 제공)
+            source_code = "// Source code not available"
+
+        # Claude에게 코드 수정 제안 요청
+        if claude_analyzer:
+            code_fix_result = await claude_analyzer.generate_code_fix(
+                error_type=error_info["error_type"],
+                error_message=error_info["error_message"],
+                stack_trace=error_info["stack_trace"],
+                root_cause=analysis.root_cause,
+                severity=classification.severity,
+                file_path=error_info["file_path"],
+                source_code=source_code,
+            )
+
+            result.code_fix = code_fix_result.to_dict()
+            logger.info(
+                f"Code fix generated - can_fix: {code_fix_result.can_fix}, "
+                f"confidence: {code_fix_result.confidence}"
+            )
+
+            # PR 생성 (수정 가능하고 confidence가 높을 때만)
+            if code_fix_result.can_fix and code_fix_result.confidence >= 0.7:
+                if pr_generator and code_fix_result.file_path and code_fix_result.fixed_code:
+                    code_fix = CodeFix(
+                        file_path=code_fix_result.file_path,
+                        original_code=code_fix_result.original_code or "",
+                        fixed_code=code_fix_result.fixed_code,
+                        explanation=code_fix_result.explanation.get("solution", "자동 수정"),
+                        test_suggestion=code_fix_result.test_suggestion.get("unit_test", ""),
+                    )
+
+                    pr_result = pr_generator.create_pr(
+                        fix=code_fix,
+                        analysis_summary=analysis.summary,
+                    )
+
+                    result.pr_result = pr_result.to_dict()
+                    logger.info(
+                        f"PR creation result - success: {pr_result.success}, "
+                        f"dry_run: {pr_result.dry_run}, url: {pr_result.pr_url}"
+                    )
+            else:
+                logger.info(
+                    f"Skipping PR creation - can_fix: {code_fix_result.can_fix}, "
+                    f"confidence: {code_fix_result.confidence}"
+                )
+
+    except Exception as e:
+        logger.error(f"Error generating code fix for {fingerprint}: {e}", exc_info=True)
 
 
 async def process_alert(alert: AlertmanagerAlert) -> AlertProcessingResult:
@@ -346,6 +486,16 @@ async def process_alert(alert: AlertmanagerAlert) -> AlertProcessingResult:
                         logger.warning(f"Webhook notification failed: {webhook_result.message}")
 
                 logger.info(f"Alert {fingerprint} analyzed and notifications sent")
+
+                # 6. 코드 수정 제안 (고도화 기능)
+                if pr_generator and pr_generator.enabled:
+                    await _generate_code_fix_and_pr(
+                        alert=alert,
+                        classification=classification,
+                        analysis=analysis,
+                        logs_data=logs_data,
+                        result=result,
+                    )
             else:
                 logger.info(
                     f"Alert {fingerprint} classified as {classification.severity}, "
