@@ -182,6 +182,9 @@ class RuleBasedFilter:
         for key in keys:
             if key in metrics:
                 value = metrics[key]
+                # None 값은 스킵
+                if value is None:
+                    continue
                 # 퍼센트 변환 필요 여부 확인
                 if metric_type in ["cpu", "memory"] and 0 <= value <= 1:
                     return value * 100

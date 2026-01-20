@@ -1,6 +1,6 @@
 # 수집 설정
 collection:
-  interval_seconds: 60
+  interval_seconds: 30
   prometheus_url: ${PROMETHEUS_URL}
   loki_url: ${LOKI_URL}
 

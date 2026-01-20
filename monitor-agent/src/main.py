@@ -105,20 +105,211 @@ pr_generator: Optional[PRGenerator] = None
 
 
 async def monitoring_job():
-    """주기적 모니터링 작업 (1분마다 실행)"""
+    """주기적 모니터링 작업 (1분마다 실행)
+
+    3단계 파이프라인:
+    1. 규칙 기반 필터 (로컬, 무료) - 메트릭/로그 수집 및 1차 필터링
+    2. Haiku - 빠른 분류 (저렴) - 이상 여부 확인 및 심각도 분류
+    3. Sonnet - 상세 분석 (균형) - 근본 원인 분석 및 조치 제안
+    """
     logger.info("Starting monitoring cycle...")
 
     try:
-        # TODO: Wave 5에서 구현
-        # 1. collectors로 메트릭/로그 수집
-        # 2. filters로 1차 필터링
-        # 3. 이상 감지 시 analyzers로 분석
-        # 4. 분석 결과 storage에 저장
-        # 5. 필요시 notifiers로 알림 전송
+        # 1. 메트릭 수집
+        metrics_data = {}
+        if prometheus_collector:
+            try:
+                metrics_data = await prometheus_collector.collect_all_metrics()
+                logger.info(f"Collected metrics: cpu={metrics_data.get('cpu_usage')}, "
+                           f"memory={metrics_data.get('memory_bytes')}, "
+                           f"error_rate={metrics_data.get('http_error_rate')}")
+            except Exception as e:
+                logger.warning(f"Failed to collect metrics: {e}")
 
-        logger.info("Monitoring cycle completed")
+        # 2. 로그 수집
+        logs_data: list[dict[str, Any]] = []
+        all_logs_response = {}
+        if loki_collector:
+            try:
+                all_logs_response = await loki_collector.collect_all_logs(job="spring-app", minutes=5)
+                # error_logs, warn_logs, exception_logs 병합
+                logs_data = (
+                    all_logs_response.get("error_logs", []) +
+                    all_logs_response.get("warn_logs", []) +
+                    all_logs_response.get("exception_logs", [])
+                )
+                logger.info(f"Collected logs: error={all_logs_response.get('error_count', 0)}, "
+                           f"warn={all_logs_response.get('warn_count', 0)}, "
+                           f"exception={all_logs_response.get('exception_count', 0)}")
+            except Exception as e:
+                logger.warning(f"Failed to collect logs: {e}")
+
+        # 3. 규칙 기반 1차 필터링
+        filter_result = None
+        if rule_filter:
+            filter_result = rule_filter.filter(metrics_data, logs_data)
+            logger.info(f"Filter result: is_anomaly={filter_result.is_anomaly}, "
+                       f"triggered_rules={filter_result.triggered_rules}")
+
+            # 이상이 감지되지 않으면 종료
+            if not filter_result.is_anomaly:
+                logger.info("No anomaly detected, monitoring cycle completed")
+                return
+
+        # 이상 감지됨 - Claude 분석 파이프라인 진행
+        logger.warning(f"Anomaly detected! Triggered rules: {filter_result.triggered_rules if filter_result else 'N/A'}")
+
+        # 4. Claude 분류 (Haiku) - 빠른 분류
+        classification = None
+        if claude_analyzer and filter_result:
+            try:
+                classification = await claude_analyzer.classify(
+                    metrics_summary=filter_result.metrics_summary,
+                    triggered_rules=filter_result.triggered_rules,
+                    error_logs=filter_result.error_logs,
+                )
+                logger.info(f"Classification result: is_anomaly={classification.is_anomaly}, "
+                           f"severity={classification.severity}, reason={classification.reason}")
+
+                # 분류 결과: 이상 아님 또는 low severity면 상세 분석 스킵
+                if not classification.is_anomaly:
+                    logger.info("Classification determined no real anomaly, skipping detailed analysis")
+                    return
+
+                if not classification.should_escalate():
+                    logger.info(f"Severity {classification.severity} does not require escalation, skipping detailed analysis")
+                    return
+
+            except Exception as e:
+                logger.error(f"Classification failed: {e}", exc_info=True)
+                return
+
+        # 5. Claude 상세 분석 (Sonnet) - medium 이상만
+        analysis = None
+        if claude_analyzer and classification:
+            try:
+                # 이전 이력 조회
+                history = []
+                if history_storage:
+                    history = await history_storage.get_recent_history(limit=10)
+
+                analysis = await claude_analyzer.analyze(
+                    classification=classification,
+                    metrics=metrics_data,
+                    logs=logs_data,
+                    history=history,
+                )
+                logger.info(f"Analysis completed: summary={analysis.summary[:100] if analysis.summary else 'N/A'}...")
+
+            except Exception as e:
+                logger.error(f"Analysis failed: {e}", exc_info=True)
+                return
+
+        # 6. 분석 결과 저장
+        if history_storage and classification and analysis:
+            try:
+                await history_storage.save_analysis(
+                    severity=classification.severity,
+                    summary=analysis.summary,
+                    root_cause=analysis.root_cause,
+                    evidence=analysis.evidence,
+                    recommendations=analysis.recommendations,
+                    alert_message=analysis.alert_message,
+                    metrics_snapshot=metrics_data,
+                    logs_snapshot=logs_data[:10],
+                )
+                logger.info("Analysis saved to history storage")
+            except Exception as e:
+                logger.error(f"Failed to save analysis: {e}", exc_info=True)
+
+        # 7. 알림 전송
+        if classification and analysis:
+            # Slack 알림
+            if slack_notifier:
+                try:
+                    slack_result = await slack_notifier.send(
+                        severity=classification.severity,
+                        summary=analysis.summary,
+                        root_cause=analysis.root_cause,
+                        recommendations=analysis.recommendations,
+                        alert_message=analysis.alert_message,
+                    )
+                    if slack_result.success:
+                        logger.info("Slack notification sent successfully")
+                    elif slack_result.skipped:
+                        logger.info(f"Slack notification skipped: {slack_result.message}")
+                    else:
+                        logger.warning(f"Slack notification failed: {slack_result.message}")
+                except Exception as e:
+                    logger.error(f"Slack notification error: {e}", exc_info=True)
+
+            # Webhook 알림
+            if webhook_notifier:
+                try:
+                    webhook_result = await webhook_notifier.send(
+                        severity=classification.severity,
+                        summary=analysis.summary,
+                        root_cause=analysis.root_cause,
+                        evidence=analysis.evidence,
+                        impact=analysis.impact,
+                        recommendations=analysis.recommendations,
+                        alert_message=analysis.alert_message,
+                        follow_up=analysis.follow_up,
+                        metrics_snapshot=metrics_data,
+                        logs_snapshot=logs_data[:10],
+                    )
+                    if webhook_result.success:
+                        logger.info("Webhook notification sent successfully")
+                    elif webhook_result.skipped:
+                        logger.info(f"Webhook notification skipped: {webhook_result.message}")
+                    else:
+                        logger.warning(f"Webhook notification failed: {webhook_result.message}")
+                except Exception as e:
+                    logger.error(f"Webhook notification error: {e}", exc_info=True)
+
+        # 8. 코드 수정 제안 (고도화 기능)
+        if pr_generator and pr_generator.enabled and classification and analysis:
+            try:
+                # 가상의 alert 생성 (monitoring_job에서는 Alertmanager alert가 없으므로)
+                mock_alert = AlertmanagerAlert(
+                    status="firing",
+                    labels={"alertname": "monitoring_job_anomaly", "severity": classification.severity},
+                    annotations={"summary": analysis.summary, "description": analysis.root_cause},
+                    startsAt=datetime.utcnow(),
+                    endsAt=datetime.utcnow(),
+                    fingerprint=f"monitoring_{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
+                )
+
+                # 코드 수정 제안 결과를 저장할 임시 객체
+                result = AlertProcessingResult(
+                    alert_fingerprint=mock_alert.fingerprint or "monitoring_job",
+                    status="firing",
+                    severity=classification.severity,
+                    analyzed=True,
+                )
+
+                await _generate_code_fix_and_pr(
+                    alert=mock_alert,
+                    classification=classification,
+                    analysis=analysis,
+                    logs_data=logs_data,
+                    result=result,
+                )
+
+                if result.code_fix:
+                    logger.info(f"Code fix generated: can_fix={result.code_fix.get('can_fix')}, "
+                               f"confidence={result.code_fix.get('confidence')}")
+                if result.pr_result:
+                    logger.info(f"PR result: success={result.pr_result.get('success')}, "
+                               f"url={result.pr_result.get('pr_url')}")
+
+            except Exception as e:
+                logger.error(f"Code fix generation error: {e}", exc_info=True)
+
+        logger.info("Monitoring cycle completed with anomaly handling")
+
     except Exception as e:
-        logger.error(f"Monitoring cycle failed: {e}")
+        logger.error(f"Monitoring cycle failed: {e}", exc_info=True)
 
 
 @asynccontextmanager
@@ -144,8 +335,9 @@ async def lifespan(app: FastAPI):
         base_url=collection_config.get("loki_url", "http://loki:3100")
     )
 
-    # Filter
-    rule_filter = RuleBasedFilter()
+    # Filter (설정 파일의 filter 섹션 전달)
+    filter_config = config.get("filter", {})
+    rule_filter = RuleBasedFilter(config=filter_config)
 
     # Analyzer
     claude_analyzer = ClaudeAnalyzer(
