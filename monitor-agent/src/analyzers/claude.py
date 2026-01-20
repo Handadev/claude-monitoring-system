@@ -208,14 +208,19 @@ class ClaudeAnalyzer:
             파싱된 JSON 딕셔너리
         """
         # 코드 블록 내 JSON 추출 시도
+        # 주의: JSON 내부에 코드 블록(```)이 있을 수 있으므로 마지막 ```를 찾아야 함
         if "```json" in text:
             start = text.find("```json") + 7
-            end = text.find("```", start)
+            end = text.rfind("```")  # 마지막 ``` 찾기
             if end > start:
                 text = text[start:end].strip()
         elif "```" in text:
             start = text.find("```") + 3
-            end = text.find("```", start)
+            # 첫 줄바꿈 이후부터 시작 (언어 지정자 스킵)
+            newline_pos = text.find("\n", start)
+            if newline_pos > start:
+                start = newline_pos + 1
+            end = text.rfind("```")  # 마지막 ``` 찾기
             if end > start:
                 text = text[start:end].strip()
 
@@ -227,7 +232,10 @@ class ClaudeAnalyzer:
             text = text.strip()
             if text.startswith("{") and text.endswith("}"):
                 return json.loads(text)
-            raise
+            # 제어 문자 제거 후 재시도
+            import re
+            cleaned = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', text)
+            return json.loads(cleaned)
 
     @retry(
         retry=retry_if_exception_type((RateLimitError, APIConnectionError)),

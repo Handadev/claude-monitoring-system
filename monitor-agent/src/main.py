@@ -269,17 +269,23 @@ def _extract_error_info_from_logs(logs: list[dict[str, Any]]) -> dict[str, str]:
             stack_trace += log_text + "\n"
 
         # 파일 경로 추출 (Java 스택 트레이스에서)
-        file_match = re.search(r'at\s+[\w.]+\((\w+\.java):(\d+)\)', log_text) if 'at ' in log_text else None
+        # 예: at com.example.app.controller.TestController.error(TestController.java:27)
+        file_match = re.search(r'at\s+([\w.]+)\.([\w]+)\(([\w]+\.java):(\d+)\)', log_text) if 'at ' in log_text else None
         if file_match and not file_path:
-            java_file = file_match.group(1)
-            # 일반적인 Spring Boot 경로 패턴
-            file_path = f"src/main/java/com/example/app/{java_file}"
+            full_package = file_match.group(1)  # com.example.app.controller.TestController
+            java_file = file_match.group(3)     # TestController.java
+            # 패키지 경로를 파일 경로로 변환 (마지막 요소는 클래스명이므로 제외)
+            package_parts = full_package.split(".")
+            # 클래스명 제외하고 패키지 경로만 사용
+            package_path = "/".join(package_parts[:-1]) if len(package_parts) > 1 else full_package.replace(".", "/")
+            # spring-app 디렉토리 접두사 추가 (GitHub 레포 구조에 맞춤)
+            file_path = f"spring-app/src/main/java/{package_path}/{java_file}"
 
     return {
         "error_type": error_type,
         "error_message": error_message or "No error message found",
         "stack_trace": stack_trace or "No stack trace available",
-        "file_path": file_path or "src/main/java/com/example/app/controller/TestController.java",
+        "file_path": file_path or "spring-app/src/main/java/com/example/app/controller/TestController.java",
     }
 
 

@@ -37,7 +37,7 @@ github:
   repo: ${GITHUB_REPO}
   daily_pr_limit: 5
   allowed_paths:
-    - "src/main/java/**"
+    - "spring-app/src/main/java/**"
 
 # 헬스체크
 health:
