@@ -69,7 +69,7 @@ collection:
 
 # Claude API 설정
 claude:
-  classification_model: claude-haiku-3-5-20241022
+  classification_model: claude-3-5-haiku-20241022
   analysis_model: claude-sonnet-4-20250514
   max_retries: 3
   history_count: 10
@@ -82,13 +82,13 @@ notification:
 
 # GitHub 설정 (고도화)
 github:
-  enabled: false
+  enabled: true
   dry_run: true
   token: ${GITHUB_TOKEN}
   repo: ${GITHUB_REPO}
   daily_pr_limit: 5
   allowed_paths:
-    - "src/main/java/**"
+    - "spring-app/src/main/java/**"
 
 # 헬스체크
 health:
@@ -189,16 +189,24 @@ user_template: |
 system: |
   당신은 Java/Spring Boot 전문가입니다.
   다음 에러를 분석하고 코드 수정안을 제시하세요.
+  수정이 불가능하거나 확실하지 않은 경우 can_fix: false로 응답하세요.
 
 user_template: |
   ## 에러 정보
-  {error_json}
+  - 에러 메시지: {error_message}
+  - 파일 경로: {file_path}
+  - 라인 번호: {line_number}
+  - 스택 트레이스: {stack_trace}
 
   ## 관련 소스 코드
+  ```java
   {source_code}
+  ```
 
   ## 응답 형식 (JSON만 출력)
   {
+    "can_fix": true/false,
+    "confidence": 0.0-1.0,
     "file_path": "수정할 파일 경로",
     "original_code": "기존 코드",
     "fixed_code": "수정된 코드",
@@ -206,6 +214,20 @@ user_template: |
     "test_suggestion": "테스트 방법 제안"
   }
 ```
+
+#### CodeFixResult 응답 구조
+
+| 필드 | 타입 | 설명 |
+|------|------|------|
+| `can_fix` | bool | 코드 수정 가능 여부 |
+| `confidence` | float | 수정안 신뢰도 (0.0~1.0) |
+| `file_path` | str | 수정 대상 파일 경로 |
+| `original_code` | str | 기존 코드 스니펫 |
+| `fixed_code` | str | 수정된 코드 스니펫 |
+| `explanation` | str | 수정 이유 설명 |
+| `test_suggestion` | str | 테스트 방법 제안 |
+
+> **참고**: `confidence`가 0.8 이상이고 `can_fix: true`인 경우에만 PR 생성 권장
 
 ---
 

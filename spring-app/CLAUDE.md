@@ -170,3 +170,31 @@ public class TestController {
     }
 }
 ```
+
+#### GlobalExceptionHandler (전역 예외 처리)
+
+모든 미처리 예외를 로그 파일에 스택 트레이스와 함께 기록합니다.
+Monitor Agent가 Loki에서 에러 로그를 수집하고 코드 수정 제안을 생성할 수 있게 합니다.
+
+```java
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, Object>> handleException(Exception ex) {
+        // 스택 트레이스를 포함하여 에러 로그 기록
+        log.error("Unhandled exception occurred: {}", ex.getMessage(), ex);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("timestamp", Instant.now().toString());
+        body.put("error", "Internal Server Error");
+        body.put("message", ex.getMessage());
+
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
+    }
+}
+```
+
+> **참고**: `log.error("...", ex.getMessage(), ex)`에서 마지막 `ex` 인자가
+> Logback의 LogstashEncoder에 의해 `stack_trace` 필드로 JSON에 포함됩니다.
