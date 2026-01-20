@@ -17,10 +17,19 @@ scrape_configs:
           job: spring-app
           __path__: /var/log/app/*.log
     pipeline_stages:
+      # Stage 1: JSON 파싱 (JMESPath에서 @문자는 큰따옴표로 감싸야 함)
       - json:
           expressions:
+            timestamp: '"@timestamp"'
             level: level
             message: message
-            timestamp: timestamp
+            logger: logger_name
+            thread: thread_name
+      # Stage 2: Timestamp 파싱 (ISO8601 형식)
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+      # Stage 3: Labels 추출
       - labels:
           level:
+          logger:
