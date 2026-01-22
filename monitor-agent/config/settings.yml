@@ -32,10 +32,10 @@ notification:
 # GitHub 설정 (고도화)
 github:
   enabled: true
-  dry_run: true
+  dry_run: false
   token: ${GITHUB_TOKEN}
   repo: ${GITHUB_REPO}
-  daily_pr_limit: 5
+  daily_pr_limit: 10
   allowed_paths:
     - "spring-app/src/main/java/**"
 
